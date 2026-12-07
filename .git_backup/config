@@ -1,0 +1,11 @@
+[core]
+	repositoryformatversion = 0
+	filemode = true
+	bare = false
+	logallrefupdates = true
+[remote "origin"]
+	url = git@github.com:slnq/deepaa-fast.git
+	fetch = +refs/heads/master:refs/remotes/origin/master
+[branch "main"]
+	remote = origin
+	merge = refs/heads/master
