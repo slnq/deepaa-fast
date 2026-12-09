@@ -73,6 +73,62 @@
             </ul>
         </div>
     </nav>
+    <!-- Batch conversion -->
+    <div class="col-xs-12">
+        <div class="panel panel-primary">
+            <div class="panel-heading">Batch PNG → TXT</div>
+            <div class="panel-body">
+                <div class="row">
+                    <div class="col-sm-4">
+                        <p><button class="btn btn-default" @click="chooseBatchInputFolder" :disabled="batchRunning">PNGフォルダを選択</button></p>
+                        <p v-cloak>{{ batchInputFolderName || '未選択' }} <span class="text-muted">({{ batchFiles.length }} PNG)</span></p>
+                    </div>
+                    <div class="col-sm-4">
+                        <p><button class="btn btn-default" @click="chooseBatchOutputFolder" :disabled="batchRunning">TXT出力フォルダを選択</button></p>
+                        <p v-cloak>{{ batchOutputFolderName || '未選択' }}</p>
+                    </div>
+                    <div class="col-sm-4">
+                        <p>
+                            <label for="batch-output-width">共通 Output Width:</label>
+                            <input id="batch-output-width" type="number" min="1" max="9999" step="1"
+                                   class="form-control" style="max-width: 140px; display: inline-block"
+                                   v-model.number="outputAA.width" :disabled="batchRunning">
+                        </p>
+                        <label class="checkbox-inline">
+                            <input type="checkbox" v-model="batchSkipExisting" :disabled="batchRunning">
+                            既存TXTをスキップ
+                        </label>
+                    </div>
+                </div>
+                <div class="row" style="margin-top: 12px">
+                    <div class="col-sm-2">
+                        <button class="btn btn-primary" @click="startBatchConvert"
+                                :disabled="batchRunning || modelLoading || modelInitializing || !batchFiles.length || !batchOutputDirHandle">
+                            一括変換開始
+                        </button>
+                        <button v-if="batchRunning" class="btn btn-warning" @click="stopBatchConvert">中止</button>
+                    </div>
+                    <div class="col-sm-10">
+                        <div class="progress" style="margin-bottom: 5px">
+                            <div class="progress-bar" role="progressbar"
+                                 :style="{ width: batchProgress + '%' }">{{ batchProgress }}%</div>
+                        </div>
+                        <p class="text-muted" v-cloak>{{ batchStatus }}</p>
+                    </div>
+                </div>
+                <div v-if="batchErrors.length" class="alert alert-warning" style="margin-top: 10px; margin-bottom: 0">
+                    <strong>変換できなかったファイル:</strong>
+                    <ul style="margin-bottom: 0">
+                        <li v-for="error in batchErrors" :key="error">{{ error }}</li>
+                    </ul>
+                </div>
+                <p class="help-block" style="margin-top: 10px; margin-bottom: 0">
+                    PNGはファイル名の自然順（1, 2, 10）で処理し、同じ名前のTXTを出力します。Widthは全画像で共通です。
+                    入力フォルダと出力フォルダは別々に選択してください。フォルダへの書き込みにはChromeまたはEdgeが必要です。
+                </p>
+            </div>
+        </div>
+    </div>
     <!-- Main -->
     <div class="col-xs-12 col-sm-12 col-md-12 col-lg-6">
         <!-- Info -->
@@ -111,9 +167,9 @@
                     <form class="form-inline" onsubmit="return false;">
                         <div class="form-group">
                             <label for="outputAASize">Output Width:</label>
-                            <input v-model="outputAA.width" type="text" class="form-control" id="outputAASize"
+                            <input v-model.number="outputAA.width" type="number" min="1" max="9999" step="1" class="form-control" id="outputAASize" :disabled="batchRunning"
                                    placeholder="出力横幅" maxlength="4" pattern="^[0-9]+$" required>
-                            <button class="btn btn-default" @click="onClickInputImageWidth">update</button>
+                            <button class="btn btn-default" @click="onClickInputImageWidth" :disabled="batchRunning">update</button>
                         </div>
                     </form>
                     <img id="img-grayscale" class="img-thumbnail" :src="grayscaleImage.URL">
@@ -129,7 +185,7 @@
                 <div class="row">
                     <div class="col-xs-1 col-md-1">
                         <!-- Start Button -->
-                        <button class="btn btn-primary" @click="onClickConvertAAStart">Start</button>
+                        <button class="btn btn-primary" @click="onClickConvertAAStart" :disabled="batchRunning">Start</button>
                     </div>
                     <div class="col-xs-2 col-md-2">
                         <p class="text-center" style="margin-left: 10px" v-cloak>

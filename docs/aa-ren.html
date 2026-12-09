@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>AA連番プレイヤー</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f3f5f6;--fg:#1c2024;--bar:#e6eaec;--bd:#c7cfd4;--ac:#0f6e8c;--acfg:#fff;--aabg:#fff;--aafg:#000;--mut:#58636b;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#13171a;--fg:#e4e9ec;--bar:#1e2428;--bd:#364047;--ac:#5cc0de;--acfg:#06222b;--aabg:#1a1f23;--aafg:#e9eef0;--mut:#9aa7b0;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#13171a;--fg:#e4e9ec;--bar:#1e2428;--bd:#364047;--ac:#5cc0de;--acfg:#06222b;--aabg:#1a1f23;--aafg:#e9eef0;--mut:#9aa7b0;color-scheme:dark}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:14px/1.5 "Hiragino Sans","Yu Gothic UI","Meiryo",system-ui,sans-serif}
+header,#seekbar,#rbar{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:8px 12px;background:var(--bar);border-bottom:1px solid var(--bd)}
+#seekbar{flex-wrap:nowrap;padding:4px 12px}
+#rbar{display:none}#rbar.open{display:flex}
+h1{font-size:15px;margin:0 6px 0 0;font-weight:700}
+button,select,input[type=text]{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:4px 10px;cursor:pointer}
+button:hover{border-color:var(--ac)}button:disabled{opacity:.5;cursor:default}
+button.pri{background:var(--ac);color:var(--acfg);border-color:var(--ac)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+input[type=text]{cursor:text;width:11em}
+input[type=number]{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:3px 6px;width:4em}
+input[type=range]{accent-color:var(--ac)}
+label{display:flex;gap:4px;align-items:center;white-space:nowrap}
+.zoom{display:flex;align-items:center;gap:8px}.zoom input{width:min(200px,35vw)}
+#pct{min-width:4.2em;text-align:right;font-variant-numeric:tabular-nums}
+#seek{flex:1;min-width:80px}#fno{color:var(--mut);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#view{flex:1;min-height:0;position:relative;overflow:hidden;background:var(--aabg);color:var(--aafg);cursor:grab;touch-action:none}
+#view.drag{cursor:grabbing;user-select:none}
+#cv{display:block}
+#empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;color:var(--mut);pointer-events:none}
+#msg{color:var(--mut);font-size:12px}
+footer{padding:4px 12px;background:var(--bar);border-top:1px solid var(--bd);color:var(--mut);font-size:12px;display:flex;gap:16px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<header>
+  <h1>AA連番プレイヤー</h1>
+  <button class="pri" id="odir">フォルダを開く</button>
+  <button id="ofiles">ファイルを選ぶ</button>
+  <button class="pri" id="play">再生</button>
+  <button id="prev" aria-label="前のフレーム">◀</button><button id="next" aria-label="次のフレーム">▶</button>
+  <label>fps<input type="number" id="fps" value="30" min="1" max="120"></label>
+  <label><input type="checkbox" id="loop" checked>ループ</label>
+  <div class="zoom"><input type="range" id="z" min="-6" max="2" step="0.01" value="0" aria-label="倍率"><span id="pct">100%</span></div>
+  <button id="fw">幅に合わせる</button><button id="fa">全体を表示</button><button id="one">100%</button>
+  <input type="text" id="font" placeholder="優先フォント名" aria-label="優先フォント名">
+  <button id="theme">表示色</button>
+  <button id="rbtn">動画保存</button>
+  <input type="file" id="fdir" webkitdirectory multiple hidden>
+  <input type="file" id="ffiles" accept=".txt,.aa,.mlt,text/plain" multiple hidden>
+</header>
+<div id="seekbar"><input type="range" id="seek" min="0" max="0" value="0" aria-label="フレーム位置"><span id="fno"></span></div>
+<div id="rbar">
+  <label>縮小<select id="rmode"><option value="fit" selected>全体が収まる</option><option value="view">いまの表示のまま</option></select></label>
+  <label>長辺<select id="rres"><option>1280</option><option selected>1920</option><option>2560</option></select></label>
+  <label>比率<select id="rasp"><option value="auto" selected>AAに合わせる</option><option value="16:9">16:9</option><option value="1:1">1:1</option><option value="9:16">9:16</option></select></label>
+  <label>拡大上限<select id="rcap"><option value="1">100%</option><option value="2" selected>200%</option><option value="4">400%</option></select></label>
+  <button class="pri" id="rgo">動画を保存</button><span id="msg"></span>
+</div>
+<div id="view"><canvas id="cv"></canvas><div id="empty">連番txtが入ったフォルダを開くか、ここにドロップしてください</div></div>
+<footer><span id="size"></span><span id="fstat"></span><span id="enc"></span><span>Ctrl+ホイール／ピンチで拡大縮小、ドラッグで移動、Space再生、←→コマ送り</span></footer>
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.js"></script>
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)};
+var view=$('view'),cv=$('cv'),cx=cv.getContext('2d'),z=$('z'),m=document.createElement('canvas').getContext('2d');
+var base='"MS PGothic","ＭＳ Ｐゴシック","IPAMonaPGothic","IPA モナー Pゴシック","Mona","Saitamaar","MS UI Gothic",sans-serif';
+var fam=base,frames=[],cur=0,W=24,H=42,s=1,ox=0,oy=0,dpr=1,playing=false,t0=0,t0f=0,sj=0;
+function msg(t){$('msg').textContent=t}
+function clamp(v){return Math.min(4,Math.max(0.015,v))}
+function paint(c,f,sc,x,y,w,h,bg,fg){
+ c.setTransform(1,0,0,1,0,0);c.fillStyle=bg;c.fillRect(0,0,w,h);if(!f)return;
+ c.setTransform(sc,0,0,sc,x,y);c.font='16px '+fam;c.textBaseline='middle';c.textAlign='left';c.fillStyle=fg;
+ if('fontKerning' in c)c.fontKerning='none';
+ var L=f.l,k0=Math.max(0,Math.floor((-y/sc-12)/18)),k1=Math.min(L.length-1,Math.ceil((h-y)/sc/18));
+ for(var k=k0;k<=k1;k++)if(L[k])c.fillText(L[k],12,12+k*18+9)}
+function draw(){var cs=getComputedStyle(view);paint(cx,frames[cur],s*dpr,ox*dpr,oy*dpr,cv.width,cv.height,cs.backgroundColor,cs.color)}
+function size(){dpr=window.devicePixelRatio||1;var w=view.clientWidth,h=view.clientHeight;cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);cv.style.width=w+'px';cv.style.height=h+'px';draw()}
+function lay(){z.value=Math.log2(s);$('pct').textContent=(s*100).toFixed(s<0.1?1:0)+'%';draw()}
+function setScale(ns,px,py){ns=clamp(ns);if(px==null){px=view.clientWidth/2;py=view.clientHeight/2}ox=px-(px-ox)*ns/s;oy=py-(py-oy)*ns/s;s=ns;lay()}
+function fitW(){s=clamp((view.clientWidth-2)/W);ox=0;oy=0;lay()}
+function fitAll(){var vw=view.clientWidth,vh=view.clientHeight;s=clamp(Math.min((vw-2)/W,(vh-2)/H));ox=(vw-W*s)/2;oy=(vh-H*s)/2;lay()}
+function measure(){m.font='16px '+fam;if('fontKerning' in m)m.fontKerning='none';var w=0,h=0;
+ frames.forEach(function(f){h=Math.max(h,f.l.length);f.l.forEach(function(l){var a=m.measureText(l).width;if(a>w)w=a})});
+ W=Math.ceil(w)+24;H=24+18*Math.max(1,h);$('size').textContent=frames.length?'仮想画面 '+W+' × '+H+' px／'+frames.length+'枚':''}
+function has(n){var c=document.createElement('canvas').getContext('2d'),t='ｱｲｳ｡あ漢ABab_|ﾟ∀´',q=function(f){c.font='16px '+f;return c.measureText(t).width};
+ return q('"'+n+'",monospace')!==q('monospace')||q('"'+n+'",serif')!==q('serif')}
+function detect(){var ns=[$('font').value.trim(),'MS PGothic','ＭＳ Ｐゴシック','IPAMonaPGothic','Mona','Saitamaar'].filter(Boolean),f='';
+ for(var i=0;i<ns.length;i++)if(has(ns[i])){f=ns[i];break}
+ $('fstat').textContent=f?'使用フォント：'+f:'AA用フォントが見つかりません。代替フォントではAAがずれることがあります'}
+/* 読み込み */
+var okx=/\.(txt|aa|mlt)$/i;
+function pth(f){return f._p||f.webkitRelativePath||f.name}
+function dec(b){try{return new TextDecoder('utf-8',{fatal:true}).decode(b)}catch(e){sj++;return new TextDecoder('shift_jis').decode(b)}}
+function loadFiles(list){
+ var fs=[].filter.call(list,function(f){return okx.test(f.name)});
+ if(!fs.length){msg('txtファイルが見つかりません');return}
+ fs.sort(function(a,b){return pth(a).localeCompare(pth(b),undefined,{numeric:true})});
+ stop();sj=0;msg('読み込み中…');
+ Promise.all(fs.map(function(f){return f.arrayBuffer()})).then(function(bs){
+  frames=bs.map(function(b,i){var t=dec(b).replace(/\r\n?/g,'\n').replace(/\t/g,'        ').replace(/\n$/,'');return{n:fs[i].name,l:t.split('\n')}});
+  $('empty').style.display='none';$('seek').max=frames.length-1;measure();
+  $('enc').textContent='文字コード：UTF-8 '+(frames.length-sj)+'／Shift_JIS '+sj;msg('');
+  size();fitAll();go(0)})}
+function walk(en,out){return new Promise(function(res){
+ if(en.isFile){en.file(function(f){f._p=en.fullPath;out.push(f);res()},res)}
+ else if(en.isDirectory){var rd=en.createReader(),all=[];(function more(){rd.readEntries(function(es){
+  if(!es.length){Promise.all(all.map(function(e){return walk(e,out)})).then(res);return}all=all.concat([].slice.call(es));more()},res)})()}
+ else res()})}
+$('odir').onclick=function(){$('fdir').click()};$('ofiles').onclick=function(){$('ffiles').click()};
+$('fdir').onchange=$('ffiles').onchange=function(){loadFiles(this.files);this.value=''};
+view.addEventListener('dragover',function(e){e.preventDefault()});
+view.addEventListener('drop',function(e){e.preventDefault();var it=e.dataTransfer.items,es=[];
+ if(it&&it.length&&it[0].webkitGetAsEntry){for(var i=0;i<it.length;i++){var en=it[i].webkitGetAsEntry();if(en)es.push(en)}
+  var out=[];Promise.all(es.map(function(en){return walk(en,out)})).then(function(){loadFiles(out)})}
+ else loadFiles(e.dataTransfer.files)});
+/* 再生 */
+function fpsv(){return Math.max(1,Math.min(120,+$('fps').value||30))}
+function go(i){cur=i;$('seek').value=i;$('fno').textContent=frames.length?(i+1)+' / '+frames.length+'　'+frames[i].n:'';draw()}
+function tick(now){if(!playing)return;var n=frames.length,i=t0f+Math.floor((now-t0)/1000*fpsv());
+ if(i>=n){if($('loop').checked)i%=n;else{go(n-1);stop();return}}
+ if(i!==cur)go(i);requestAnimationFrame(tick)}
+function start(){if(!frames.length)return;if(!$('loop').checked&&cur>=frames.length-1)cur=0;playing=true;t0=performance.now();t0f=cur;$('play').textContent='停止';requestAnimationFrame(tick)}
+function stop(){playing=false;$('play').textContent='再生'}
+function step(d){stop();if(frames.length)go((cur+d+frames.length)%frames.length)}
+$('play').onclick=function(){playing?stop():start()};
+$('prev').onclick=function(){step(-1)};$('next').onclick=function(){step(1)};
+$('seek').oninput=function(){stop();go(+this.value)};
+$('fps').onchange=function(){if(playing){t0=performance.now();t0f=cur}};
+addEventListener('keydown',function(e){if(/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(e.target.tagName))return;
+ if(e.code==='Space'){e.preventDefault();playing?stop():start()}else if(e.key==='ArrowRight')step(1);else if(e.key==='ArrowLeft')step(-1)});
+/* 表示操作 */
+$('fw').onclick=fitW;$('fa').onclick=fitAll;$('one').onclick=function(){setScale(1)};
+z.oninput=function(){setScale(Math.pow(2,parseFloat(z.value)))};
+$('font').onchange=function(){var f=this.value.trim().replace(/"/g,'');fam=f?'"'+f+'",'+base:base;measure();draw();detect()};
+$('theme').onclick=function(){var r=document.documentElement,d=r.getAttribute('data-theme');
+ var dark=d?d==='dark':matchMedia('(prefers-color-scheme: dark)').matches;r.setAttribute('data-theme',dark?'light':'dark');draw()};
+view.addEventListener('wheel',function(e){e.preventDefault();var r=view.getBoundingClientRect();
+ if(e.ctrlKey||e.metaKey)setScale(s*Math.exp(-e.deltaY*0.0025),e.clientX-r.left,e.clientY-r.top);else{ox-=e.deltaX;oy-=e.deltaY;draw()}},{passive:false});
+var ptr={},pd=0,ps=1;
+function pdist(){var k=Object.keys(ptr),a=ptr[k[0]],b=ptr[k[1]];return Math.hypot(a.x-b.x,a.y-b.y)}
+view.addEventListener('pointerdown',function(e){if(e.pointerType==='mouse'&&e.button!==0)return;ptr[e.pointerId]={x:e.clientX,y:e.clientY};
+ view.setPointerCapture(e.pointerId);view.classList.add('drag');if(Object.keys(ptr).length===2){pd=pdist()||1;ps=s}});
+view.addEventListener('pointermove',function(e){var p=ptr[e.pointerId];if(!p)return;var k=Object.keys(ptr);
+ if(k.length===1){ox+=e.clientX-p.x;oy+=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;draw()}
+ else if(k.length===2){p.x=e.clientX;p.y=e.clientY;var a=ptr[k[0]],b=ptr[k[1]],r=view.getBoundingClientRect();
+  setScale(ps*pdist()/pd,(a.x+b.x)/2-r.left,(a.y+b.y)/2-r.top)}});
+function pend(e){delete ptr[e.pointerId];pd=0;if(!Object.keys(ptr).length)view.classList.remove('drag')}
+view.addEventListener('pointerup',pend);view.addEventListener('pointercancel',pend);
+new ResizeObserver(size).observe(view);
+/* 動画保存 */
+$('rbtn').onclick=function(){$('rbar').classList.toggle('open')};
+function oopt(){var L=+$('rres').value,mode=$('rmode').value,a=$('rasp').value,vw=view.clientWidth,vh=view.clientHeight,ar,q;
+ if(mode==='view')ar=vw/vh;else if(a==='auto')ar=W/H;else{q=a.split(':');ar=q[0]/q[1]}
+ ar=Math.min(4,Math.max(.25,ar||1));
+ var w=Math.round((ar>=1?L:L*ar)/2)*2,h=Math.round((ar>=1?L/ar:L)/2)*2;
+ if(mode==='view'){var k=w/vw;return{w:w,h:h,s:s*k,x:ox*k,y:oy*k}}
+ var sc=Math.min(+$('rcap').value,(w-32)/W,(h-32)/H);return{w:w,h:h,s:sc,x:(w-W*sc)/2,y:(h-H*sc)/2}}
+function save(b,ext){var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='aa-sequence.'+ext;document.body.appendChild(a);a.click();a.remove();
+ setTimeout(function(){URL.revokeObjectURL(a.href)},10000);msg('保存しました（'+ext+'）')}
+async function encode(oc,c,o,fps,bg,fg){
+ var N=frames.length,br=Math.min(4e7,Math.round(o.w*o.h*fps*.2)),cfg=null,mc='',cod=[['avc1.640033','avc'],['vp09.00.10.08','vp9']];
+ for(var i=0;i<cod.length&&!cfg;i++){var t={codec:cod[i][0],width:o.w,height:o.h,bitrate:br,framerate:fps},r=await VideoEncoder.isConfigSupported(t);if(r.supported){cfg=t;mc=cod[i][1]}}
+ if(!cfg)return false;
+ var err=null,mx=new Mp4Muxer.Muxer({target:new Mp4Muxer.ArrayBufferTarget(),video:{codec:mc,width:o.w,height:o.h},fastStart:'in-memory'}),
+ en=new VideoEncoder({output:function(ch,md){mx.addVideoChunk(ch,md)},error:function(e){err=e}});
+ en.configure(cfg);
+ for(var j=0;j<N;j++){
+  if(err)throw err;
+  paint(c,frames[j],o.s,o.x,o.y,o.w,o.h,bg,fg);
+  var vf=new VideoFrame(oc,{timestamp:Math.round(j*1e6/fps),duration:Math.round(1e6/fps)});
+  en.encode(vf,{keyFrame:j%(fps*2)===0});vf.close();
+  while(en.encodeQueueSize>6)await new Promise(function(r){setTimeout(r,2)});
+  if(j%4===0){msg('書き出し中 '+(j+1)+' / '+N);await new Promise(function(r){setTimeout(r,0)})}}
+ await en.flush();mx.finalize();save(new Blob([mx.target.buffer],{type:'video/mp4'}),'mp4');return true}
+function mrec(oc,c,o,fps,bg,fg){return new Promise(function(res,rej){
+ if(typeof MediaRecorder==='undefined'||!oc.captureStream){rej(new Error('このブラウザは動画保存に対応していません'));return}
+ var ty=['video/mp4;codecs=avc1','video/webm;codecs=vp9','video/webm'],mt='',i;
+ for(i=0;i<ty.length;i++)if(MediaRecorder.isTypeSupported(ty[i])){mt=ty[i];break}
+ var ch=[],N=frames.length,mr=new MediaRecorder(oc.captureStream(fps),mt?{mimeType:mt,videoBitsPerSecond:12e6}:{videoBitsPerSecond:12e6});
+ mr.ondataavailable=function(e){if(e.data.size)ch.push(e.data)};
+ mr.onstop=function(){var t=mr.mimeType||mt||'video/webm';save(new Blob(ch,{type:t}),t.indexOf('mp4')>=0?'mp4':'webm');res()};
+ paint(c,frames[0],o.s,o.x,o.y,o.w,o.h,bg,fg);mr.start();
+ var st=performance.now(),last=-1;
+ (function f(){var k=Math.floor((performance.now()-st)/1000*fps);
+  if(k>=N){setTimeout(function(){mr.stop()},300);return}
+  if(k!==last){last=k;paint(c,frames[k],o.s,o.x,o.y,o.w,o.h,bg,fg);msg('録画中（実時間）'+(k+1)+' / '+N)}
+  requestAnimationFrame(f)})()})}
+$('rgo').onclick=async function(){
+ if(!frames.length){msg('先にフォルダを開いてください');return}
+ stop();var o=oopt(),fps=fpsv(),oc=document.createElement('canvas');oc.width=o.w;oc.height=o.h;
+ var c=oc.getContext('2d'),cs=getComputedStyle(view),bg=cs.backgroundColor,fg=cs.color;
+ $('rgo').disabled=true;
+ try{var ok=window.VideoEncoder&&window.Mp4Muxer?await encode(oc,c,o,fps,bg,fg):false;if(!ok)await mrec(oc,c,o,fps,bg,fg)}
+ catch(e){msg('保存に失敗しました：'+(e.message||e))}
+ $('rgo').disabled=false};
+detect();size();lay();
+})();
+</script>
+</body>
+</html>

@@ -62,7 +62,18 @@ new Vue({
             text: '',
             rows: 8
         },
-        highSpeedMode: false
+        highSpeedMode: false,
+        batchInputFolderName: '',
+        batchOutputFolderName: '',
+        batchInputDirHandle: null,
+        batchOutputDirHandle: null,
+        batchFiles: [],
+        batchRunning: false,
+        batchStopRequested: false,
+        batchProgress: 0,
+        batchStatus: 'PNGフォルダとTXT出力フォルダを選択してください。',
+        batchSkipExisting: true,
+        batchErrors: []
     },
     created: function () {
         this.modelReadyPromise = this.initModel();
@@ -112,66 +123,68 @@ new Vue({
             reader.readAsDataURL(file);
         },
         canvasResize: function (canvas, scale_ratio) {
-            return new Promise(resolve => {
+            return new Promise((resolve, reject) => {
                 const img = new Image();
                 img.onload = () => {
-                    const ctx = canvas.getContext("2d");
-                    canvas.width *= scale_ratio;
-                    canvas.height *= scale_ratio;
-                    ctx.scale(scale_ratio, scale_ratio);
-                    ctx.drawImage(img, 0, 0);
-                    // update grayscaleImage info
-                    this.grayscaleImage.width = canvas.width;
-                    this.grayscaleImage.height = canvas.height;
-                    resolve(canvas.toDataURL());
+                    try {
+                        const ctx = canvas.getContext("2d");
+                        canvas.width *= scale_ratio;
+                        canvas.height *= scale_ratio;
+                        ctx.scale(scale_ratio, scale_ratio);
+                        ctx.drawImage(img, 0, 0);
+                        this.grayscaleImage.width = canvas.width;
+                        this.grayscaleImage.height = canvas.height;
+                        resolve(canvas.toDataURL());
+                    } catch (err) {
+                        reject(err);
+                    }
                 };
+                img.onerror = () => reject(new Error('画像のリサイズに失敗しました。'));
                 img.src = canvas.toDataURL();
             });
         },
-        grayscale: function (imageURL) {
-            return new Promise(resolve => {
+        grayscale: function (imageURL, outputWidth) {
+            return new Promise((resolve, reject) => {
                 try {
                     // get image
                     const canvas = document.createElement("canvas");
                     const img = new Image();
                     img.onload = async () => {
-                        const ctx = canvas.getContext("2d");
-                        canvas.width = img.width;
-                        canvas.height = img.height;
-                        // draw image to canvas
-                        ctx.drawImage(img, 0, 0);
-                        // get image data
-                        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
-                        // update input image info
-                        this.inputImage.width = img.width;
-                        this.inputImage.height = img.height;
-                        // grayscaling
-                        for (let y = 0; y < pixels.height; y++) {
-                            for (let x = 0; x < pixels.width; x++) {
-                                // sampling pixel(RGBA)
-                                const pos = (y * pixels.width + x) * 4;
-                                // RGB to grayscale color
-                                const grayScalePixelColor = parseInt(
-                                    0.299 * pixels.data[pos] +
-                                    0.587 * pixels.data[pos + 1] +
-                                    0.114 * pixels.data[pos + 2], 10);
-                                // update pixel data
-                                pixels.data[pos] = grayScalePixelColor; // R
-                                pixels.data[pos + 1] = grayScalePixelColor; // G
-                                pixels.data[pos + 2] = grayScalePixelColor; // B
-                                pixels.data[pos + 3] = 255;                 // A
+                        try {
+                            const ctx = canvas.getContext("2d");
+                            canvas.width = img.width;
+                            canvas.height = img.height;
+                            ctx.drawImage(img, 0, 0);
+                            const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                            this.inputImage.width = img.width;
+                            this.inputImage.height = img.height;
+                            for (let y = 0; y < pixels.height; y++) {
+                                for (let x = 0; x < pixels.width; x++) {
+                                    const pos = (y * pixels.width + x) * 4;
+                                    const grayScalePixelColor = parseInt(
+                                        0.299 * pixels.data[pos] +
+                                        0.587 * pixels.data[pos + 1] +
+                                        0.114 * pixels.data[pos + 2], 10);
+                                    pixels.data[pos] = grayScalePixelColor;
+                                    pixels.data[pos + 1] = grayScalePixelColor;
+                                    pixels.data[pos + 2] = grayScalePixelColor;
+                                    pixels.data[pos + 3] = 255;
+                                }
                             }
+                            ctx.putImageData(pixels, 0, 0);
+                            const targetWidth = Number(outputWidth || this.outputAA.width);
+                            const scale_ratio = targetWidth / img.width;
+                            const dataUrl = await this.canvasResize(canvas, scale_ratio);
+                            resolve(dataUrl);
+                        } catch (err) {
+                            reject(err);
                         }
-                        ctx.putImageData(pixels, 0, 0);
-                        // update scale
-                        let scale_ratio = this.outputAA.width / img.width;
-                        const dataUrl = await this.canvasResize(canvas, scale_ratio);
-                        resolve(dataUrl);
                     };
+                    img.onerror = () => reject(new Error('画像を読み込めませんでした。'));
                     img.src = imageURL;
                 } catch (err) {
                     console.error('grayscale: ', err.message);
-                    this.resultAA = err.message;
+                    reject(err);
                 }
             });
         },
@@ -185,7 +198,7 @@ new Vue({
             this.inputImageUpdate();
         },
         canvasAddMargin: function () {
-            return new Promise(resolve => {
+            return new Promise((resolve, reject) => {
                 const canvas = document.createElement("canvas");
                 const img = new Image();
                 img.onload = () => {
@@ -198,63 +211,58 @@ new Vue({
                     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
                     resolve(pixels);
                 };
+                img.onerror = () => reject(new Error('グレースケール画像を読み込めませんでした。'));
                 img.src = this.grayscaleImage.URL;
             });
         },
         convertAA: async function () {
-            return new Promise(async resolve => {
-                this.modelRunning = true;
-                // reset status
-                this.resultAA.text = '';
-                this.outputAA.totalPercentage = 0;
-                this.outputAA.linePercentage = 0;
+            this.modelRunning = true;
+            this.resultAA.text = '';
+            this.outputAA.totalPercentage = 0;
+            this.outputAA.linePercentage = 0;
 
-                // get input data
+            try {
                 const pixels = await this.canvasAddMargin();
                 const W = pixels.width;
                 const H = pixels.height;
-                // grayscale image as a plain row-major Float32Array (0.0 ~ 1.0)
+                if (W < 64 || H < 64) {
+                    throw new Error('画像が小さすぎます。幅と高さを確認してください。');
+                }
+
                 const img = new Float32Array(W * H);
                 for (let i = 0; i < W * H; i++) {
                     img[i] = pixels.data[i * 4] / 255;
                 }
-                // calc AA line count
+
                 const maxLineNum = Math.floor((H - 48) / 18);
+                if (maxLineNum <= 0) {
+                    throw new Error('画像の高さが不足しているため、AAを生成できません。');
+                }
                 this.outputAA.maxLineNum = maxLineNum;
+                this.outputAA.currentLineNum = 0;
                 this.resultAA.rows = maxLineNum + 1;
-                // update line preview canvas size
                 this.previewLineImage.width = W;
-                // update screen
                 await this.setInterval(16);
 
                 const NUM_CLASS = this.charListFile.length;
                 const charWidths = this.charListFile.map(entry => entry[1]);
                 const SPACE_INDEX = 1;
                 const PATCH = 64;
-                const numPos = W - PATCH + 1; // patch start positions per line
+                const numPos = W - PATCH + 1;
                 const totalPatches = maxLineNum * numPos;
-                // batch size over the whole (line x position) index space;
-                // override from outside (benchmarks) via this.batchSizeOverride
                 const BATCH = this.batchSizeOverride || 1024;
 
                 const perf = { patchBuildMs: 0, inferenceMs: 0, dpMs: 0 };
                 const perfT0 = performance.now();
-
-                // ---- 1) streaming batched inference over ALL lines ----
-                // one preallocated batch buffer, reused for every chunk;
-                // one preallocated log-probability map for the whole image
                 const logp = new Float32Array(totalPatches * NUM_CLASS);
                 const batch = new Float32Array(BATCH * PATCH * PATCH);
+
                 for (let g0 = 0; g0 < totalPatches; g0 += BATCH) {
-                    // interrupt
                     if (this.modelInterrupt) {
-                        this.modelRunning = false;
                         this.modelInterrupt = false;
-                        resolve();
-                        return;
+                        return null;
                     }
                     const n = Math.min(BATCH, totalPatches - g0);
-                    // fill the batch with patches in global index order
                     let t = performance.now();
                     for (let p = 0; p < n; p++) {
                         const g = g0 + p;
@@ -268,13 +276,13 @@ new Vue({
                         }
                     }
                     perf.patchBuildMs += performance.now() - t;
-                    // run inference (a Tensor view over the reused buffer)
+
                     t = performance.now();
                     const tensor = new ort.Tensor('float32', batch.subarray(0, n * PATCH * PATCH), [n, 1, PATCH, PATCH]);
                     const results = await this.session.run({ input_1: tensor });
                     const probs = results.predictions.data;
                     perf.inferenceMs += performance.now() - t;
-                    // store log-probabilities
+
                     t = performance.now();
                     for (let p = 0; p < n; p++) {
                         const srcBase = p * NUM_CLASS;
@@ -290,37 +298,181 @@ new Vue({
                     await this.setInterval(1);
                 }
 
-                // ---- 2) DP decode per line (scratch buffers allocated once) ----
                 const dpScratch = this.makeDPScratch(W);
                 let text = '';
                 for (let i = 0; i < maxLineNum; i++) {
-                    // line preview
+                    if (this.modelInterrupt) {
+                        this.modelInterrupt = false;
+                        return null;
+                    }
                     const y0 = i * 18;
-                    let lineImage = img.slice(y0 * W, (y0 + PATCH) * W);
-                    let pLineImage = this.updatePreviewLineImage(lineImage);
+                    const lineImage = img.slice(y0 * W, (y0 + PATCH) * W);
+                    const pLineImage = this.updatePreviewLineImage(lineImage);
                     const t = performance.now();
-                    text += this.decodeLineDP(logp.subarray(i * numPos * NUM_CLASS, (i + 1) * numPos * NUM_CLASS),
-                                              W, charWidths, SPACE_INDEX, dpScratch) + '\n';
+                    text += this.decodeLineDP(
+                        logp.subarray(i * numPos * NUM_CLASS, (i + 1) * numPos * NUM_CLASS),
+                        W, charWidths, SPACE_INDEX, dpScratch
+                    ) + '\n';
                     perf.dpMs += performance.now() - t;
                     this.outputAA.currentLineNum = i + 1;
                     this.outputAA.totalPercentage = 50 + Math.floor((i + 1) / maxLineNum * 50);
                     await pLineImage;
                 }
-                this.resultAA.text = text;
 
+                this.resultAA.text = text;
                 perf.totalMs = performance.now() - perfT0;
                 perf.provider = this.activeProvider;
                 perf.batchSize = BATCH;
                 this.perfStats = perf;
                 console.log('DeepAA perf:', JSON.stringify(perf));
 
-                // finish
                 this.outputAA.currentLineNum = maxLineNum;
                 this.outputAA.linePercentage = 100;
                 this.outputAA.totalPercentage = 100;
+                return text;
+            } finally {
                 this.modelRunning = false;
-                resolve();
-            });
+            }
+        },
+        chooseBatchInputFolder: async function () {
+            if (!window.showDirectoryPicker) {
+                this.batchStatus = 'このブラウザはフォルダ選択に対応していません。ChromeまたはEdgeを使用してください。';
+                return;
+            }
+            try {
+                const dir = await window.showDirectoryPicker({ mode: 'read' });
+                const files = [];
+                for await (const [name, handle] of dir.entries()) {
+                    if (handle.kind === 'file' && /\.png$/i.test(name)) {
+                        files.push({ name, handle });
+                    }
+                }
+                const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+                files.sort((a, b) => collator.compare(a.name, b.name));
+                this.batchInputDirHandle = dir;
+                this.batchInputFolderName = dir.name;
+                this.batchFiles = files;
+                this.batchProgress = 0;
+                this.batchErrors = [];
+                this.batchStatus = files.length
+                    ? `${files.length} 件のPNGを検出しました。`
+                    : '選択したフォルダ直下にPNGがありません。';
+            } catch (err) {
+                if (err.name !== 'AbortError') {
+                    this.batchStatus = '入力フォルダを開けませんでした: ' + err.message;
+                }
+            }
+        },
+        chooseBatchOutputFolder: async function () {
+            if (!window.showDirectoryPicker) {
+                this.batchStatus = 'このブラウザはフォルダ選択に対応していません。ChromeまたはEdgeを使用してください。';
+                return;
+            }
+            try {
+                const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
+                this.batchOutputDirHandle = dir;
+                this.batchOutputFolderName = dir.name;
+                this.batchStatus = '出力先を設定しました。';
+            } catch (err) {
+                if (err.name !== 'AbortError') {
+                    this.batchStatus = '出力フォルダを開けませんでした: ' + err.message;
+                }
+            }
+        },
+        startBatchConvert: async function () {
+            if (this.batchRunning) return;
+            if (!this.batchInputDirHandle || !this.batchFiles.length) {
+                this.batchStatus = '先にPNGフォルダを選択してください。';
+                return;
+            }
+            if (!this.batchOutputDirHandle) {
+                this.batchStatus = '先にTXT出力フォルダを選択してください。';
+                return;
+            }
+            const width = Number.parseInt(this.outputAA.width, 10);
+            if (!Number.isFinite(width) || width < 1 || width > 9999) {
+                this.batchStatus = 'Output Widthには1～9999の整数を指定してください。';
+                return;
+            }
+
+            this.batchRunning = true;
+            this.batchStopRequested = false;
+            this.batchProgress = 0;
+            this.batchErrors = [];
+            let written = 0;
+            let skipped = 0;
+            const files = this.batchFiles.slice();
+            const total = files.length;
+
+            try {
+                this.outputAA.width = width;
+                await this.modelReadyPromise;
+                if (!this.session) throw new Error('モデルを読み込めませんでした。');
+
+                for (let i = 0; i < total; i++) {
+                    if (this.batchStopRequested) break;
+                    const item = files[i];
+                    const txtName = item.name.replace(/\.png$/i, '.txt');
+                    this.batchStatus = `[${i + 1}/${total}] ${item.name} を処理中...`;
+
+                    try {
+                        if (this.batchSkipExisting) {
+                            try {
+                                await this.batchOutputDirHandle.getFileHandle(txtName, { create: false });
+                                skipped++;
+                                this.batchProgress = Math.floor((i + 1) / total * 100);
+                                this.batchStatus = `[${i + 1}/${total}] ${txtName} は既に存在するためスキップしました。`;
+                                continue;
+                            } catch (err) {
+                                if (err.name !== 'NotFoundError') throw err;
+                            }
+                        }
+
+                        const file = await item.handle.getFile();
+                        const imageUrl = URL.createObjectURL(file);
+                        let grayUrl;
+                        try {
+                            grayUrl = await this.grayscale(imageUrl, width);
+                        } finally {
+                            URL.revokeObjectURL(imageUrl);
+                        }
+                        this.grayscaleImage.URL = grayUrl;
+                        await this.setInterval(0);
+
+                        const text = await this.convertAA();
+                        if (text === null) {
+                            this.batchStopRequested = true;
+                            break;
+                        }
+
+                        const outputHandle = await this.batchOutputDirHandle.getFileHandle(txtName, { create: true });
+                        const writable = await outputHandle.createWritable();
+                        try {
+                            await writable.write(text);
+                        } finally {
+                            await writable.close();
+                        }
+                        written++;
+                    } catch (err) {
+                        this.batchErrors.push(`${item.name}: ${err.message}`);
+                    }
+
+                    this.batchProgress = Math.floor((i + 1) / total * 100);
+                    await this.setInterval(0);
+                }
+
+                const stopped = this.batchStopRequested;
+                this.batchStatus = `${stopped ? '中止しました。' : '完了しました。'} 出力: ${written}件 / スキップ: ${skipped}件 / エラー: ${this.batchErrors.length}件`;
+            } catch (err) {
+                this.batchStatus = '一括変換を開始できませんでした: ' + err.message;
+            } finally {
+                this.batchRunning = false;
+                this.batchStopRequested = false;
+            }
+        },
+        stopBatchConvert: function () {
+            this.batchStopRequested = true;
+            this.batchStatus = '現在の画像の処理後に中止します...';
         },
         makeDPScratch: function (W) {
             const size = (W - 64) + 17; // positions 0 .. maxStart+16
@@ -393,6 +545,7 @@ new Vue({
             return chars.join('');
         },
         onClickConvertAAStart: async function () {
+            if (this.batchRunning) return;
             try {
                 // wait until model is ready
                 await this.modelReadyPromise;
@@ -407,6 +560,7 @@ new Vue({
                 }
                 // convert start
                 this.convertPromise = this.convertAA();
+                await this.convertPromise;
             } catch (err) {
                 this.modelRunning = false;
                 console.error('onClickConvertAAStart', err.message);
